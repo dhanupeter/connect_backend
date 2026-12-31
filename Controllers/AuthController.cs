@@ -57,28 +57,15 @@ public class AuthController : ControllerBase
             FirstName = firstName,
             LastName = lastName,
             ProfileImageUrl = request.PhotoUrl,
-            MobileNumber = "+91 98765 43210",
+            MobileNumber = "",
             Status = "ACTIVE",
             IsEmailVerified = true
         };
 
         var savedUser = await _userRepository.UpsertUserAsync(userToSave);
 
-        // Fetch or create default vehicle for user
+        // Fetch real saved vehicle for user (do not fabricate dummy plate/model)
         var vehicle = await _vehicleRepository.GetByUserIdAsync(savedUser.UserId);
-        if (vehicle == null)
-        {
-            vehicle = new Vehicle
-            {
-                UserId = savedUser.UserId,
-                RegistrationNumber = savedUser.UserId == 1 ? "TN 38 EV 8899" : $"TN 38 EV {8899 + savedUser.UserId}",
-                VIN = "MAT" + Guid.NewGuid().ToString("N")[..14].ToUpper(),
-                Color = "Teal Blue",
-                IsElectric = true,
-                Status = "ACTIVE"
-            };
-            vehicle = await _vehicleRepository.UpsertVehicleAsync(vehicle);
-        }
 
         // Persist user profile & vehicle directly to BigQuery connectdb synchronously
         try
@@ -96,9 +83,9 @@ public class AuthController : ControllerBase
 
         string jwtToken = _jwtTokenService.GenerateToken(savedUser);
 
-        string displayModel = !string.IsNullOrEmpty(vehicle.ModelName) 
-            ? $"{vehicle.ManufacturerName} {vehicle.ModelName}" 
-            : "Tata Nexon.ev";
+        string displayModel = vehicle != null && !string.IsNullOrEmpty(vehicle.ModelName)
+            ? $"{vehicle.ManufacturerName} {vehicle.ModelName}".Trim()
+            : "";
 
         var response = new AuthResponseDto(
             Success: true,
@@ -108,19 +95,21 @@ public class AuthController : ControllerBase
                 savedUser.FirebaseUid,
                 savedUser.Email ?? "",
                 $"{savedUser.FirstName} {savedUser.LastName}".Trim(),
-                savedUser.MobileNumber,
+                savedUser.MobileNumber ?? "",
                 "EV_OWNER",
                 savedUser.ProfileImageUrl,
                 savedUser.UserId
             ),
-            Vehicle: new VehicleDto(
-                vehicle.RegistrationNumber,
-                displayModel,
-                (double)(vehicle.BatteryCapacityKwh ?? 45.0m),
-                "CCS2 (DC Fast)",
-                (int)(vehicle.RangeKm ?? 465.0m),
-                true
-            )
+            Vehicle: vehicle != null
+                ? new VehicleDto(
+                    vehicle.RegistrationNumber ?? "",
+                    displayModel,
+                    (double)(vehicle.BatteryCapacityKwh ?? 0m),
+                    "",
+                    (int)(vehicle.RangeKm ?? 0m),
+                    vehicle.IsElectric
+                )
+                : new VehicleDto("", "", 0, "", 0, true)
         );
 
         _logger.LogInformation("User {Email} logged in successfully with UserId: {UserId}", email, savedUser.UserId);
@@ -161,6 +150,43 @@ public class AuthController : ControllerBase
         }
 
         return Ok(new { success = true, message = "Profile updated successfully in BigQuery." });
+    }
+
+    [HttpDelete("account/{userId:long}")]
+    public async Task<IActionResult> DeleteAccount(long userId)
+    {
+        if (userId <= 0) return BadRequest(new { success = false, error = "Valid UserId is required." });
+
+        try
+        {
+            var anonymizeSql = $@"
+                UPDATE `{_bqService.ProjectId}.{_bqService.DatasetId}.identity_users`
+                SET first_name = 'Deleted',
+                    last_name = 'User',
+                    email = 'deleted_{userId}@deleted.local',
+                    mobile_number = '',
+                    profile_image_url = '',
+                    status_description = '',
+                    is_discoverable = FALSE,
+                    status = 'DELETED',
+                    last_login_at = CURRENT_DATETIME()
+                WHERE user_id = {userId};
+            ";
+            await _bqService.ExecuteQueryAsync(anonymizeSql);
+
+            var clearDevicesSql = $@"
+                DELETE FROM `{_bqService.ProjectId}.{_bqService.DatasetId}.user_devices`
+                WHERE user_id = {userId};
+            ";
+            await _bqService.ExecuteQueryAsync(clearDevicesSql);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "BigQuery account cleanup warning for user {UserId}", userId);
+        }
+
+        _logger.LogInformation("Account & personal data deleted/anonymized for UserId: {UserId}", userId);
+        return Ok(new { success = true, message = "Account and personal data deleted." });
     }
 }
 

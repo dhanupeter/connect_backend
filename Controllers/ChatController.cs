@@ -341,6 +341,85 @@ public class ChatController : ControllerBase
             return StatusCode(500, new { success = false, message = ex.Message });
         }
     }
+
+    [HttpPost("sos")]
+    public async Task<IActionResult> BroadcastSos([FromBody] SosAlertRequest req)
+    {
+        if (req.UserId <= 0)
+        {
+            return BadRequest(new { success = false, message = "Valid UserId is required." });
+        }
+
+        var alertId = Guid.NewGuid().ToString("N")[..12];
+        var userName = string.IsNullOrWhiteSpace(req.UserName) ? "EV Driver" : req.UserName.Trim();
+        var connector = string.IsNullOrWhiteSpace(req.ConnectorType) ? "CCS2" : req.ConnectorType.Trim();
+        var vehicle = string.IsNullOrWhiteSpace(req.VehicleInfo) ? "Electric Vehicle" : req.VehicleInfo.Trim();
+        var note = string.IsNullOrWhiteSpace(req.Note) ? "Low battery — requesting nearby EV driver assistance" : req.Note.Trim();
+        var radiusKm = req.RadiusKm > 0 ? req.RadiusKm : 50;
+
+        var sosPayload = new
+        {
+            AlertId = alertId,
+            UserId = req.UserId,
+            UserName = userName,
+            BatteryPercent = req.BatteryPercent,
+            ConnectorType = connector,
+            VehicleInfo = vehicle,
+            Note = note,
+            Latitude = req.Latitude,
+            Longitude = req.Longitude,
+            RadiusKm = radiusKm,
+            Timestamp = DateTime.UtcNow
+        };
+
+        await _hubContext.Clients.All.SendAsync("SosBroadcast", sosPayload);
+
+        // Best-effort push broadcast to nearby drivers via BigQuery spatial lookup
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var nearby = await _chatRepo.GetNearbyUsersAsync(req.Latitude, req.Longitude, radiusKm);
+                var title = $"🆘 Battery SOS ({req.BatteryPercent}%) — {userName}";
+                var body = $"{vehicle} • {connector} — {note}";
+                foreach (var driver in nearby)
+                {
+                    if (driver.UserId == req.UserId) continue;
+                    try
+                    {
+                        await _push.SendToUserAsync(driver.UserId, title, body, new Dictionary<string, string>
+                        {
+                            ["type"] = "sos",
+                            ["alertId"] = alertId,
+                            ["senderId"] = req.UserId.ToString(),
+                            ["lat"] = req.Latitude.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                            ["lng"] = req.Longitude.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                        }, highPriority: true);
+                    }
+                    catch { }
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "SOS nearby push fanout warning for alert {AlertId}", alertId);
+            }
+        });
+
+        return Ok(new { success = true, data = sosPayload });
+    }
+}
+
+public class SosAlertRequest
+{
+    public long UserId { get; set; }
+    public string? UserName { get; set; }
+    public int BatteryPercent { get; set; } = 10;
+    public string? ConnectorType { get; set; }
+    public string? VehicleInfo { get; set; }
+    public string? Note { get; set; }
+    public double Latitude { get; set; }
+    public double Longitude { get; set; }
+    public double RadiusKm { get; set; } = 50;
 }
 
 public class ConversationPreferenceRequest

@@ -100,9 +100,9 @@ public class NearbyUserDto
     public string Name { get; set; } = string.Empty;
     public string? Email { get; set; }
     public string? AvatarUrl { get; set; }
-    public string CarModel { get; set; } = "Tata Nexon EV";
-    public string Plate { get; set; } = "TN 38 EV 8903";
-    public int Soc { get; set; } = 84;
+    public string CarModel { get; set; } = string.Empty;
+    public string Plate { get; set; } = string.Empty;
+    public int Soc { get; set; } = 0;
     public double Latitude { get; set; }
     public double Longitude { get; set; }
     public double DistanceKm { get; set; }

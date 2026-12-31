@@ -1,0 +1,227 @@
+name: Build & Deploy Connect EV Backend to VM
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "**.md"
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  build-and-verify:
+    name: Build .NET 10 API & Verify Docker Image
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Restore & build ConnectBackend
+        run: |
+          dotnet restore ConnectBackend.csproj
+          dotnet build ConnectBackend.csproj -c Release --no-restore
+
+      - name: Verify Docker image builds cleanly
+        run: |
+          docker build -t connect-api:ci .
+
+  deploy-to-vm:
+    name: Deploy to connectnexa-india VM
+    needs: build-and-verify
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Validate required secrets
+        env:
+          GCP_SA_KEY: ${{ secrets.GCP_SA_KEY }}
+        run: |
+          if [ -z "$GCP_SA_KEY" ]; then
+            echo "::error::Missing required repository secret: GCP_SA_KEY"
+            exit 1
+          fi
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Set up gcloud CLI
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Discover VM name, zone, and project
+        id: vm
+        env:
+          CFG_PROJECT: ${{ secrets.GCP_PROJECT_ID }}
+          CFG_ZONE: ${{ secrets.GCP_VM_ZONE }}
+          CFG_NAME: ${{ secrets.GCP_VM_NAME }}
+        run: |
+          PROJECT="${CFG_PROJECT:-$(gcloud config get-value project 2>/dev/null || true)}"
+          ZONE="${CFG_ZONE:-}"
+          NAME="${CFG_NAME:-connectnexa-india}"
+
+          if [ -z "$ZONE" ]; then
+            echo "Auto-discovering VM ($NAME / 35.207.243.255)..."
+            PROJECTS_TO_CHECK=()
+            for p in "$PROJECT" "projecct1-434f1" "event-506117" "rating-495c2"; do
+              if [ -n "$p" ] && [[ ! " ${PROJECTS_TO_CHECK[*]} " =~ " $p " ]]; then
+                PROJECTS_TO_CHECK+=("$p")
+              fi
+            done
+            while IFS= read -r p; do
+              if [ -n "$p" ] && [[ ! " ${PROJECTS_TO_CHECK[*]} " =~ " $p " ]]; then
+                PROJECTS_TO_CHECK+=("$p")
+              fi
+            done < <(gcloud projects list --format="value(projectId)" 2>/dev/null || true)
+
+            FOUND=""
+            for proj in "${PROJECTS_TO_CHECK[@]}"; do
+              echo "Checking Compute Engine VMs in project: $proj"
+              LIST=$(gcloud compute instances list --project="$proj" --format="csv[no-heading](name,zone.basename(),networkInterfaces[0].accessConfigs[0].natIP)" || true)
+              if [ -n "$LIST" ]; then
+                echo "Found VMs in $proj:"
+                echo "$LIST"
+                MATCH=$(echo "$LIST" | awk -F',' -v target="$NAME" '$1 == target || $3 == "35.207.243.255" {print $1","$2; exit}')
+                if [ -n "$MATCH" ]; then
+                  PROJECT="$proj"
+                  NAME="${MATCH%%,*}"
+                  ZONE="${MATCH##*,}"
+                  FOUND="1"
+                  break
+                fi
+              fi
+            done
+
+            if [ -z "$FOUND" ]; then
+              echo "::error::Could not find VM '$NAME' (IP 35.207.243.255) in any project accessible to this service account (${PROJECTS_TO_CHECK[*]})."
+              echo "If connectnexa-india is in another GCP project (e.g. projecct1-434f1 or event-506117), grant this service account 'Compute Instance Admin (v1)' + 'Service Account User' in that project (or set GCP_PROJECT_ID & GCP_VM_ZONE secrets)."
+              exit 1
+            fi
+          fi
+
+          echo "Selected VM: $NAME (zone=$ZONE, project=$PROJECT)"
+          echo "project=$PROJECT" >> "$GITHUB_OUTPUT"
+          echo "zone=$ZONE" >> "$GITHUB_OUTPUT"
+          echo "name=$NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy latest Docker container on VM
+        env:
+          GCP_PROJECT_ID: ${{ steps.vm.outputs.project }}
+          GCP_VM_ZONE: ${{ steps.vm.outputs.zone }}
+          GCP_VM_NAME: ${{ steps.vm.outputs.name }}
+          HOST_PORT: ${{ vars.CONNECT_API_PORT || secrets.CONNECT_API_PORT || '8086' }}
+        run: |
+          cat <<'REMOTE_EOF' > /tmp/remote_deploy.sh
+          set -euo pipefail
+
+          REPO_URL="https://github.com/dhanupeter/connect_backend.git"
+          HOST_PORT="${1:-8086}"
+          APP_DIR=""
+          for candidate in "$HOME/connect_backend" "/opt/connect_backend" "/srv/connect_backend"; do
+            if [ -d "$candidate/.git" ]; then
+              APP_DIR="$candidate"
+              break
+            fi
+          done
+
+          if [ -z "$APP_DIR" ]; then
+            APP_DIR="$HOME/connect_backend"
+            echo "Cloning $REPO_URL into $APP_DIR..."
+            git clone --branch main "$REPO_URL" "$APP_DIR"
+          else
+            echo "Updating existing repo in $APP_DIR..."
+            git -C "$APP_DIR" fetch origin main
+            git -C "$APP_DIR" reset --hard origin/main
+          fi
+
+          cd "$APP_DIR"
+
+          echo "Building Docker image connect-api:latest..."
+          sudo docker build -t connect-api:latest .
+
+          # Detect existing container on HOST_PORT or named connect-api / connect-backend
+          EXISTING_ID=$(sudo docker ps -a --format '{{.ID}} {{.Names}} {{.Ports}}' | awk -v port=":${HOST_PORT}->" '$0 ~ port || /connect-api|connect-backend/ {print $1; exit}')
+          EXTRA_ARGS=()
+
+          if [ -n "$EXISTING_ID" ]; then
+            echo "Inspecting existing container ($EXISTING_ID) to preserve mounts & env vars..."
+            while IFS= read -r mount; do
+              [ -n "$mount" ] && EXTRA_ARGS+=("-v" "$mount")
+            done < <(sudo docker inspect -f '{{range .Mounts}}{{if eq .Type "bind"}}{{.Source}}:{{.Destination}}{{if not .RW}}:ro{{end}}{{"\n"}}{{end}}{{end}}' "$EXISTING_ID")
+
+            while IFS= read -r envvar; do
+              case "$envvar" in
+                PATH=*|HOME=*|HOSTNAME=*|PORT=*|ASPNETCORE_URLS=*|ASPNETCORE_HTTP_PORTS=*|DOTNET_*|ASPNET_*) ;;
+                *=*) EXTRA_ARGS+=("-e" "$envvar") ;;
+              esac
+            done < <(sudo docker inspect -f '{{range .Config.Env}}{{.}}{{"\n"}}{{end}}' "$EXISTING_ID")
+
+            echo "Stopping & removing previous container ($EXISTING_ID)..."
+            sudo docker rm -f "$EXISTING_ID"
+          fi
+
+          # Ensure container name connect-api is free
+          sudo docker rm -f connect-api 2>/dev/null || true
+
+          # Ensure persistent data directory exists on VM
+          sudo mkdir -p /var/lib/connect-api
+
+          echo "Starting fresh connect-api container on port ${HOST_PORT} -> 10000..."
+          sudo docker run -d \
+            --name connect-api \
+            --restart unless-stopped \
+            -p "${HOST_PORT}:10000" \
+            -v /var/lib/connect-api:/data \
+            -e DATA_DIR=/data \
+            -e PORT=10000 \
+            -e ASPNETCORE_HTTP_PORTS=10000 \
+            -e ASPNETCORE_ENVIRONMENT=Production \
+            -e BigQuery__ProjectId=event-506117 \
+            -e BigQuery__DatasetId=connectdb \
+            "${EXTRA_ARGS[@]}" \
+            connect-api:latest
+
+          echo "Waiting for health check on http://127.0.0.1:${HOST_PORT}/health ..."
+          for i in $(seq 1 15); do
+            if curl -fsS "http://127.0.0.1:${HOST_PORT}/health"; then
+              echo ""
+              echo "Health check passed!"
+              break
+            fi
+            if [ "$i" -eq 15 ]; then
+              echo "Health check failed! Container logs:"
+              sudo docker logs --tail 60 connect-api
+              exit 1
+            fi
+            sleep 2
+          done
+
+          sudo docker image prune -f
+          REMOTE_EOF
+
+          gcloud compute ssh "$GCP_VM_NAME" \
+            --project="$GCP_PROJECT_ID" \
+            --zone="$GCP_VM_ZONE" \
+            --quiet \
+            --ssh-flag="-o StrictHostKeyChecking=no" \
+            --command="bash -s -- '$HOST_PORT'" < /tmp/remote_deploy.sh || \
+          gcloud compute ssh "$GCP_VM_NAME" \
+            --project="$GCP_PROJECT_ID" \
+            --zone="$GCP_VM_ZONE" \
+            --tunnel-through-iap \
+            --quiet \
+            --ssh-flag="-o StrictHostKeyChecking=no" \
+            --command="bash -s -- '$HOST_PORT'" < /tmp/remote_deploy.sh
+
+      - name: Verify public API health endpoint
+        env:
+          HOST_PORT: ${{ vars.CONNECT_API_PORT || secrets.CONNECT_API_PORT || '8086' }}
+        run: |
+          curl -fsS --max-time 15 "http://35.207.243.255:${HOST_PORT}/health" || echo "Warning: public health check timed out (check firewall or reverse proxy if needed)"

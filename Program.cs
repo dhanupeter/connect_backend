@@ -77,7 +77,7 @@ var app = builder.Build();
 app.UseCors("AllowAll");
 app.UseStaticFiles();
 
-// Fallback for ephemeral container /uploads/chat/ images after container redeploy
+// Return 404 honestly if an uploaded chat image does not exist (never show a random placeholder face)
 app.MapGet("/uploads/chat/{fileName}", (string fileName, IWebHostEnvironment env) =>
 {
     var webRoot = env.WebRootPath ?? Path.Combine(Directory.GetCurrentDirectory(), "wwwroot");
@@ -86,7 +86,7 @@ app.MapGet("/uploads/chat/{fileName}", (string fileName, IWebHostEnvironment env
     {
         return Results.File(filePath, "image/jpeg");
     }
-    return Results.Redirect("https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&q=80");
+    return Results.NotFound(new { error = "Attachment not found." });
 });
 
 // 6. Enable Swagger & Swagger UI middleware
@@ -100,6 +100,68 @@ app.UseSwaggerUI(c =>
 
 // Root Redirect to Swagger UI
 app.MapGet("/", () => Results.Redirect("/swagger"));
+
+// Health check endpoint for CI/CD and uptime monitoring
+app.MapGet("/health", () => Results.Ok(new
+{
+    status = "Healthy",
+    service = "Connect EV API",
+    timestamp = DateTime.UtcNow
+}));
+
+// App version state for Play Store update alerts & CI release sync (persisted in DATA_DIR)
+var dataDir = Environment.GetEnvironmentVariable("DATA_DIR") is string envDataDir && !string.IsNullOrWhiteSpace(envDataDir)
+    ? envDataDir
+    : (Directory.Exists("/data") ? "/data" : AppContext.BaseDirectory);
+var versionFilePath = Path.Combine(dataDir, "app_version_state.json");
+AppVersionState ReadAppVersionState()
+{
+    try
+    {
+        if (File.Exists(versionFilePath))
+        {
+            var raw = File.ReadAllText(versionFilePath);
+            var parsed = System.Text.Json.JsonSerializer.Deserialize<AppVersionState>(raw);
+            if (parsed != null) return parsed;
+        }
+    }
+    catch { }
+    return new AppVersionState(
+        LatestBuildNumber: 4,
+        LatestVersionName: "1.2.1",
+        MinRequiredBuildNumber: 0,
+        PlayStoreUrl: "https://play.google.com/store/apps/details?id=com.example.connect",
+        ReleaseNotes: "Performance, Dark Mode, Battery SOS & EV Community upgrades",
+        ForceUpdate: false,
+        UpdatedAt: DateTime.UtcNow
+    );
+}
+
+app.MapGet("/api/app-version", () => Results.Ok(ReadAppVersionState()));
+
+app.MapPost("/api/app-version", (AppVersionUpdateRequest req) =>
+{
+    var current = ReadAppVersionState();
+    var next = new AppVersionState(
+        LatestBuildNumber: req.LatestBuildNumber > 0 ? req.LatestBuildNumber : current.LatestBuildNumber,
+        LatestVersionName: !string.IsNullOrWhiteSpace(req.LatestVersionName) ? req.LatestVersionName.Trim() : current.LatestVersionName,
+        MinRequiredBuildNumber: req.MinRequiredBuildNumber ?? current.MinRequiredBuildNumber,
+        PlayStoreUrl: !string.IsNullOrWhiteSpace(req.PlayStoreUrl) ? req.PlayStoreUrl.Trim() : current.PlayStoreUrl,
+        ReleaseNotes: !string.IsNullOrWhiteSpace(req.ReleaseNotes) ? req.ReleaseNotes.Trim() : current.ReleaseNotes,
+        ForceUpdate: req.ForceUpdate ?? current.ForceUpdate,
+        UpdatedAt: DateTime.UtcNow
+    );
+    try
+    {
+        var json = System.Text.Json.JsonSerializer.Serialize(next);
+        File.WriteAllText(versionFilePath, json);
+    }
+    catch (Exception ex)
+    {
+        app.Logger.LogWarning("Could not persist app_version_state.json: {Msg}", ex.Message);
+    }
+    return Results.Ok(next);
+});
 
 app.UseAuthentication();
 app.UseAuthorization();
@@ -234,3 +296,22 @@ if (bqService != null)
 
 var port = Environment.GetEnvironmentVariable("PORT") ?? "5000";
 app.Run($"http://0.0.0.0:{port}");
+
+public record AppVersionState(
+    int LatestBuildNumber,
+    string LatestVersionName,
+    int MinRequiredBuildNumber,
+    string PlayStoreUrl,
+    string ReleaseNotes,
+    bool ForceUpdate,
+    DateTime UpdatedAt
+);
+
+public record AppVersionUpdateRequest(
+    int LatestBuildNumber,
+    string? LatestVersionName,
+    int? MinRequiredBuildNumber,
+    string? PlayStoreUrl,
+    string? ReleaseNotes,
+    bool? ForceUpdate
+);
