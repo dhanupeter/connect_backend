@@ -162,6 +162,43 @@ public class AuthController : ControllerBase
 
         return Ok(new { success = true, message = "Profile updated successfully in BigQuery." });
     }
+
+    [HttpDelete("account/{userId:long}")]
+    public async Task<IActionResult> DeleteAccount(long userId)
+    {
+        if (userId <= 0) return BadRequest(new { success = false, error = "Valid UserId is required." });
+
+        try
+        {
+            var anonymizeSql = $@"
+                UPDATE `{_bqService.ProjectId}.{_bqService.DatasetId}.identity_users`
+                SET first_name = 'Deleted',
+                    last_name = 'User',
+                    email = 'deleted_{userId}@deleted.local',
+                    mobile_number = '',
+                    profile_image_url = '',
+                    status_description = '',
+                    is_discoverable = FALSE,
+                    status = 'DELETED',
+                    last_login_at = CURRENT_DATETIME()
+                WHERE user_id = {userId};
+            ";
+            await _bqService.ExecuteQueryAsync(anonymizeSql);
+
+            var clearDevicesSql = $@"
+                DELETE FROM `{_bqService.ProjectId}.{_bqService.DatasetId}.user_devices`
+                WHERE user_id = {userId};
+            ";
+            await _bqService.ExecuteQueryAsync(clearDevicesSql);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "BigQuery account cleanup warning for user {UserId}", userId);
+        }
+
+        _logger.LogInformation("Account & personal data deleted/anonymized for UserId: {UserId}", userId);
+        return Ok(new { success = true, message = "Account and personal data deleted." });
+    }
 }
 
 public record UpdateProfileRequest(

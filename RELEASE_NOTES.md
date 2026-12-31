@@ -19,3 +19,6 @@ Add under **Settings → Secrets and variables → Actions**:
 ## Latest Changes on `stage` (Ready to Merge → `main`)
 - Configure `stage → main` auto-deploy workflow (`.github/workflows/deploy-vm.yml`) targeting `connectnexa-india` VM.
 - Add `GET /health` endpoint in `Program.cs` for automated container health verification.
+- Add `GET /api/app-version` and `POST /api/app-version` for Play Store update alerts & CI release sync.
+- Add `DELETE /api/auth/account/{userId}` for Google Play account & data deletion compliance.
+- Add `POST /api/chat/sos` for 1-tap Battery SOS SignalR broadcast and nearby high-priority FCM push alerts.

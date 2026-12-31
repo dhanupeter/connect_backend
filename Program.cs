@@ -109,6 +109,57 @@ app.MapGet("/health", () => Results.Ok(new
     timestamp = DateTime.UtcNow
 }));
 
+// App version state for Play Store update alerts & CI release sync
+var versionFilePath = Path.Combine(AppContext.BaseDirectory, "app_version_state.json");
+AppVersionState ReadAppVersionState()
+{
+    try
+    {
+        if (File.Exists(versionFilePath))
+        {
+            var raw = File.ReadAllText(versionFilePath);
+            var parsed = System.Text.Json.JsonSerializer.Deserialize<AppVersionState>(raw);
+            if (parsed != null) return parsed;
+        }
+    }
+    catch { }
+    return new AppVersionState(
+        LatestBuildNumber: 4,
+        LatestVersionName: "1.2.1",
+        MinRequiredBuildNumber: 0,
+        PlayStoreUrl: "https://play.google.com/store/apps/details?id=com.example.connect",
+        ReleaseNotes: "Performance, Dark Mode, Battery SOS & EV Community upgrades",
+        ForceUpdate: false,
+        UpdatedAt: DateTime.UtcNow
+    );
+}
+
+app.MapGet("/api/app-version", () => Results.Ok(ReadAppVersionState()));
+
+app.MapPost("/api/app-version", (AppVersionUpdateRequest req) =>
+{
+    var current = ReadAppVersionState();
+    var next = new AppVersionState(
+        LatestBuildNumber: req.LatestBuildNumber > 0 ? req.LatestBuildNumber : current.LatestBuildNumber,
+        LatestVersionName: !string.IsNullOrWhiteSpace(req.LatestVersionName) ? req.LatestVersionName.Trim() : current.LatestVersionName,
+        MinRequiredBuildNumber: req.MinRequiredBuildNumber ?? current.MinRequiredBuildNumber,
+        PlayStoreUrl: !string.IsNullOrWhiteSpace(req.PlayStoreUrl) ? req.PlayStoreUrl.Trim() : current.PlayStoreUrl,
+        ReleaseNotes: !string.IsNullOrWhiteSpace(req.ReleaseNotes) ? req.ReleaseNotes.Trim() : current.ReleaseNotes,
+        ForceUpdate: req.ForceUpdate ?? current.ForceUpdate,
+        UpdatedAt: DateTime.UtcNow
+    );
+    try
+    {
+        var json = System.Text.Json.JsonSerializer.Serialize(next);
+        File.WriteAllText(versionFilePath, json);
+    }
+    catch (Exception ex)
+    {
+        app.Logger.LogWarning("Could not persist app_version_state.json: {Msg}", ex.Message);
+    }
+    return Results.Ok(next);
+});
+
 app.UseAuthentication();
 app.UseAuthorization();
 
@@ -242,3 +293,22 @@ if (bqService != null)
 
 var port = Environment.GetEnvironmentVariable("PORT") ?? "5000";
 app.Run($"http://0.0.0.0:{port}");
+
+public record AppVersionState(
+    int LatestBuildNumber,
+    string LatestVersionName,
+    int MinRequiredBuildNumber,
+    string PlayStoreUrl,
+    string ReleaseNotes,
+    bool ForceUpdate,
+    DateTime UpdatedAt
+);
+
+public record AppVersionUpdateRequest(
+    int LatestBuildNumber,
+    string? LatestVersionName,
+    int? MinRequiredBuildNumber,
+    string? PlayStoreUrl,
+    string? ReleaseNotes,
+    bool? ForceUpdate
+);
