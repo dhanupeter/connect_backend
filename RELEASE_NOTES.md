@@ -1,0 +1,21 @@
+# Connect EV Backend — Release Notes & Branching Workflow
+
+## Branching & Cost-Saving Release Process
+- **`stage` branch (work here):** All daily changes and pushes go to `stage` (or feature branches merged into `stage`). Pushing to `stage` does **NOT** trigger any Docker build or VM deploy (zero CI cost).
+- **`main` branch (production auto-deploy):** Merging `stage` into `main` automatically builds & deploys the `connect-api` Docker container to the `connectnexa-india` VM (default port `8086 -> 10000`, overridable via `CONNECT_API_PORT`).
+- Manual trigger (**Actions → Run workflow**) and `v*` release tags also work anytime.
+- After every push/merge, append a short entry below.
+
+## Required GitHub Repository Secrets
+Add under **Settings → Secrets and variables → Actions**:
+- `GCP_SA_KEY` *(required)* — Google Cloud service account JSON key with Compute Engine SSH access to `connectnexa-india`.
+- `GCP_PROJECT_ID` *(optional)* — GCP project ID hosting `connectnexa-india` (auto-discovered if omitted).
+- `GCP_VM_NAME` *(optional)* — Defaults to `connectnexa-india`.
+- `GCP_VM_ZONE` *(optional)* — Auto-discovered if omitted.
+- `CONNECT_API_PORT` *(optional variable or secret)* — Host port on the VM (defaults to `8086` to avoid conflicting with `rating-api` on `8085`).
+
+---
+
+## Latest Changes on `stage` (Ready to Merge → `main`)
+- Configure `stage → main` auto-deploy workflow (`.github/workflows/deploy-vm.yml`) targeting `connectnexa-india` VM.
+- Add `GET /health` endpoint in `Program.cs` for automated container health verification.

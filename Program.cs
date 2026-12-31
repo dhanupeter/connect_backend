@@ -101,6 +101,14 @@ app.UseSwaggerUI(c =>
 // Root Redirect to Swagger UI
 app.MapGet("/", () => Results.Redirect("/swagger"));
 
+// Health check endpoint for CI/CD and uptime monitoring
+app.MapGet("/health", () => Results.Ok(new
+{
+    status = "Healthy",
+    service = "Connect EV API",
+    timestamp = DateTime.UtcNow
+}));
+
 app.UseAuthentication();
 app.UseAuthorization();
 
