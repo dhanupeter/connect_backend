@@ -41,18 +41,7 @@ public class VehicleRepository : IVehicleRepository
         }
         catch { }
 
-        return _memoryVehicles.Values.FirstOrDefault(v => v.UserId == userId) ?? new Vehicle
-        {
-            VehicleId = 1,
-            UserId = userId,
-            RegistrationNumber = "TN 38 EV 8903",
-            ManufacturerName = "Tata Motors",
-            ModelName = "Nexon EV Max",
-            VariantName = "Empowered+ Long Range",
-            BatteryCapacityKwh = 40.5m,
-            RangeKm = 437,
-            Status = "ACTIVE"
-        };
+        return _memoryVehicles.Values.FirstOrDefault(v => v.UserId == userId);
     }
 
     public async Task<Vehicle?> GetByIdAsync(long vehicleId)

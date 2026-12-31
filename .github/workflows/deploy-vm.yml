@@ -170,11 +170,16 @@ jobs:
           # Ensure container name connect-api is free
           sudo docker rm -f connect-api 2>/dev/null || true
 
+          # Ensure persistent data directory exists on VM
+          sudo mkdir -p /var/lib/connect-api
+
           echo "Starting fresh connect-api container on port ${HOST_PORT} -> 10000..."
           sudo docker run -d \
             --name connect-api \
             --restart unless-stopped \
             -p "${HOST_PORT}:10000" \
+            -v /var/lib/connect-api:/data \
+            -e DATA_DIR=/data \
             -e PORT=10000 \
             -e ASPNETCORE_HTTP_PORTS=10000 \
             -e ASPNETCORE_ENVIRONMENT=Production \

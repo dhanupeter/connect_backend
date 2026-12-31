@@ -23,3 +23,4 @@ Add under **Settings → Secrets and variables → Actions**:
 - Add `DELETE /api/auth/account/{userId}` for Google Play account & data deletion compliance.
 - Add `POST /api/chat/sos` for 1-tap Battery SOS SignalR broadcast and nearby high-priority FCM push alerts.
 - Add `EvCommunityController` (`/api/ev-community/*`): real delivered kW / power-cut / ICE'd bay station pulse check-ins with family amenities, virtual charging queue + 80%+ vacate-bay nudge, peer-to-peer emergency 15A socket hosts, and India CPO helpline/tariff directory.
+- **Zero Temp/Fake Data Cleanup:** Removed pre-seeded demo users (`UserRepository`), hardcoded fallback stations (`StationRepository`), sample pulses/15A hosts (`EvCommunityController`), fabricated default plates/phones/vehicles (`AuthController`, `VehicleRepository`, `ChatModels`), and random Unsplash upload redirects (`Program.cs`); mounted persistent `/var/lib/connect-api:/data` in `deploy-vm.yml`.

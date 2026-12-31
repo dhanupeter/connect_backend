@@ -9,43 +9,6 @@ public class StationRepository : IStationRepository
 {
     private readonly IDbConnectionFactory _connectionFactory;
 
-    private static readonly List<ChargingStation> _fallbackStations = new()
-    {
-        new()
-        {
-            StationId = 1,
-            StationCode = "STN-AVINASHI-01",
-            StationName = "Zeon Fast Charging - Avinashi Highway",
-            OperatorId = 1,
-            Latitude = 11.2612m,
-            Longitude = 77.2685m,
-            Is24Hours = true,
-            StationStatus = "OPERATIONAL",
-            Connectors = new List<ChargingConnector>
-            {
-                new() { ConnectorId = 1, StationId = 1, ConnectorNumber = "BAY-01", ChargingStandardId = 1, StandardName = "CCS2", PowerType = "DC", MaxPowerKw = 60.0m, PricePerKwh = 18.50m, ConnectorStatus = "AVAILABLE" },
-                new() { ConnectorId = 2, StationId = 1, ConnectorNumber = "BAY-02", ChargingStandardId = 1, StandardName = "CCS2", PowerType = "DC", MaxPowerKw = 60.0m, PricePerKwh = 18.50m, ConnectorStatus = "OCCUPIED" },
-                new() { ConnectorId = 3, StationId = 1, ConnectorNumber = "BAY-03", ChargingStandardId = 2, StandardName = "Type 2", PowerType = "AC", MaxPowerKw = 22.0m, PricePerKwh = 14.00m, ConnectorStatus = "AVAILABLE" }
-            }
-        },
-        new()
-        {
-            StationId = 2,
-            StationCode = "STN-BROOK-02",
-            StationName = "Tata Power EZ Charge - Brookefields Mall",
-            OperatorId = 2,
-            Latitude = 11.0089m,
-            Longitude = 76.9602m,
-            Is24Hours = true,
-            StationStatus = "OPERATIONAL",
-            Connectors = new List<ChargingConnector>
-            {
-                new() { ConnectorId = 4, StationId = 2, ConnectorNumber = "BAY-01", ChargingStandardId = 1, StandardName = "CCS2", PowerType = "DC", MaxPowerKw = 30.0m, PricePerKwh = 19.00m, ConnectorStatus = "AVAILABLE" },
-                new() { ConnectorId = 5, StationId = 2, ConnectorNumber = "BAY-02", ChargingStandardId = 2, StandardName = "Type 2", PowerType = "AC", MaxPowerKw = 7.4m, PricePerKwh = 13.50m, ConnectorStatus = "AVAILABLE" }
-            }
-        }
-    };
-
     public StationRepository(IDbConnectionFactory connectionFactory)
     {
         _connectionFactory = connectionFactory;
@@ -77,7 +40,7 @@ public class StationRepository : IStationRepository
         }
         catch { }
 
-        return _fallbackStations;
+        return Enumerable.Empty<ChargingStation>();
     }
 
     public async Task<ChargingStation?> GetByIdAsync(long stationId)
@@ -95,7 +58,7 @@ public class StationRepository : IStationRepository
         }
         catch { }
 
-        return _fallbackStations.FirstOrDefault(s => s.StationId == stationId);
+        return null;
     }
 
     public async Task<IEnumerable<ChargingConnector>> GetConnectorsByStationIdAsync(long stationId)
@@ -114,8 +77,7 @@ public class StationRepository : IStationRepository
         }
         catch { }
 
-        var fallback = _fallbackStations.FirstOrDefault(s => s.StationId == stationId);
-        return fallback?.Connectors ?? Enumerable.Empty<ChargingConnector>();
+        return Enumerable.Empty<ChargingConnector>();
     }
 }
 

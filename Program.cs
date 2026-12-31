@@ -77,7 +77,7 @@ var app = builder.Build();
 app.UseCors("AllowAll");
 app.UseStaticFiles();
 
-// Fallback for ephemeral container /uploads/chat/ images after container redeploy
+// Return 404 honestly if an uploaded chat image does not exist (never show a random placeholder face)
 app.MapGet("/uploads/chat/{fileName}", (string fileName, IWebHostEnvironment env) =>
 {
     var webRoot = env.WebRootPath ?? Path.Combine(Directory.GetCurrentDirectory(), "wwwroot");
@@ -86,7 +86,7 @@ app.MapGet("/uploads/chat/{fileName}", (string fileName, IWebHostEnvironment env
     {
         return Results.File(filePath, "image/jpeg");
     }
-    return Results.Redirect("https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&q=80");
+    return Results.NotFound(new { error = "Attachment not found." });
 });
 
 // 6. Enable Swagger & Swagger UI middleware
@@ -109,8 +109,11 @@ app.MapGet("/health", () => Results.Ok(new
     timestamp = DateTime.UtcNow
 }));
 
-// App version state for Play Store update alerts & CI release sync
-var versionFilePath = Path.Combine(AppContext.BaseDirectory, "app_version_state.json");
+// App version state for Play Store update alerts & CI release sync (persisted in DATA_DIR)
+var dataDir = Environment.GetEnvironmentVariable("DATA_DIR") is string envDataDir && !string.IsNullOrWhiteSpace(envDataDir)
+    ? envDataDir
+    : (Directory.Exists("/data") ? "/data" : AppContext.BaseDirectory);
+var versionFilePath = Path.Combine(dataDir, "app_version_state.json");
 AppVersionState ReadAppVersionState()
 {
     try

@@ -16,7 +16,11 @@ public class EvCommunityController : ControllerBase
     private readonly ILogger<EvCommunityController> _logger;
 
     private static readonly object StoreLock = new();
-    private static readonly string StorePath = Path.Combine(AppContext.BaseDirectory, "ev_community_state.json");
+    private static readonly string StorePath = Path.Combine(
+        Environment.GetEnvironmentVariable("DATA_DIR") is string d && !string.IsNullOrWhiteSpace(d)
+            ? d
+            : (Directory.Exists("/data") ? "/data" : AppContext.BaseDirectory),
+        "ev_community_state.json");
     private static readonly List<StationPulseRecord> Pulses = [];
     private static readonly ConcurrentDictionary<string, List<QueueEntryRecord>> Queues = new(StringComparer.OrdinalIgnoreCase);
     private static readonly List<Peer15AHostRecord> Hosts = [];
@@ -53,82 +57,10 @@ public class EvCommunityController : ControllerBase
                         {
                             Queues[kv.Key] = kv.Value;
                         }
-                        return;
                     }
                 }
             }
             catch { }
-
-            // Seed helpful default community records so first-time drivers see real examples
-            Pulses.AddRange([
-                new StationPulseRecord(
-                    Id: "pulse-zeon-palladam",
-                    StationId: "stn-zeon-palladam",
-                    StationName: "Zeon Fast Charging Hub (Palladam)",
-                    OperatorName: "Zeon Charging",
-                    Status: "Working",
-                    ActualPowerKw: 54,
-                    AdvertisedPowerKw: 60,
-                    TariffWithGstInr: 23.6,
-                    HasCleanRestroom: true,
-                    HasFood: true,
-                    IsWellLit24x7: true,
-                    HasRainShelter: true,
-                    VehicleModel: "Tata Nexon.ev Max",
-                    ReporterName: "Community Verified",
-                    Note: "Both CCS2 guns active; steady 54 kW delivered, clean restrooms at highway cafe.",
-                    ReportedAt: DateTime.UtcNow.AddMinutes(-24)
-                ),
-                new StationPulseRecord(
-                    Id: "pulse-relux-tiruppur",
-                    StationId: "stn-relux-tiruppur",
-                    StationName: "Relux Supercharger Plaza (Tiruppur)",
-                    OperatorName: "Relux Electric",
-                    Status: "Throttled",
-                    ActualPowerKw: 28,
-                    AdvertisedPowerKw: 60,
-                    TariffWithGstInr: 21.2,
-                    HasCleanRestroom: true,
-                    HasFood: true,
-                    IsWellLit24x7: true,
-                    HasRainShelter: false,
-                    VehicleModel: "MG ZS EV",
-                    ReporterName: "Highway Driver",
-                    Note: "Dual-gun split active when 2 cars plug in (~28 kW each). Works cleanly otherwise.",
-                    ReportedAt: DateTime.UtcNow.AddMinutes(-52)
-                )
-            ]);
-
-            Hosts.AddRange([
-                new Peer15AHostRecord(
-                    Id: "host-palladam-1",
-                    UserId: 1001,
-                    HostName: "Arun EV Home Hub",
-                    Area: "Palladam Bypass",
-                    City: "Tiruppur",
-                    SocketType: "15A / 3.3 kW (Earthing Verified)",
-                    TariffPerKwhInr: 10.0,
-                    AvailabilityNote: "Emergency top-ups 7 AM - 10 PM; covered parking",
-                    IsAvailableNow: true,
-                    Latitude: 10.9956,
-                    Longitude: 77.2865,
-                    UpdatedAt: DateTime.UtcNow
-                ),
-                new Peer15AHostRecord(
-                    Id: "host-avinashi-2",
-                    UserId: 1002,
-                    HostName: "NH544 Highway Café 15A",
-                    Area: "Avinashi Road",
-                    City: "Coimbatore",
-                    SocketType: "7.4 kW Type-2 + 15A Backup",
-                    TariffPerKwhInr: 12.0,
-                    AvailabilityNote: "24x7 lit parking, clean washrooms, pure veg snacks",
-                    IsAvailableNow: true,
-                    Latitude: 11.1926,
-                    Longitude: 77.2686,
-                    UpdatedAt: DateTime.UtcNow
-                )
-            ]);
         }
     }
 
